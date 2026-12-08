@@ -34,10 +34,9 @@ async function cancelOrder(orderId) {
 }
 
 // restaurant side. both order copies move together, server checks the transition
-async function updateOrderStatus(orderId, customerId, status) {
+async function updateOrderStatus(orderId, status) {
   const result = await functions.httpsCallable("updateOrderStatus")({
     orderId,
-    customerId,
     status,
   });
   return result.data;

@@ -52,7 +52,7 @@ class OrderRequests extends Component {
     const restaurantUid = userDetails.userUid;
     // Step 1: the server moves both copies in one transaction
 
-    updateOrderStatus(orderId, userUid, newStatus)
+    updateOrderStatus(orderId, newStatus)
       .then(() => {
         Promise.resolve()
           .then(() => {

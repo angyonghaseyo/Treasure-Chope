@@ -284,6 +284,8 @@ async function setPaymentStatus(pi, paymentStatus) {
   if (!snap.exists) return;
   // don't overwrite paid with failed (e.g. first card declined, second worked)
   if (paymentStatus === "failed" && snap.get("paymentStatus") === "paid") return;
+  // stripe does not promise event order, so a late pending must not undo a settled refund
+  if (paymentStatus === "refund_pending" && snap.get("paymentStatus") === "refunded") return;
   const batch = db.batch();
   updateBoth(batch, refs, { paymentStatus });
   await batch.commit();
@@ -383,26 +385,32 @@ exports.updateOrderStatus = onCall(async (request) => {
     throw new HttpsError("unauthenticated", "You must be logged in.");
   }
   const restaurantId = request.auth.uid;
-  const { orderId, customerId, status } = request.data || {};
+  const { orderId, status } = request.data || {};
   if (typeof orderId !== "string" || !orderId) {
     throw new HttpsError("invalid-argument", "orderId is required.");
-  }
-  if (typeof customerId !== "string" || !customerId) {
-    throw new HttpsError("invalid-argument", "customerId is required.");
   }
   const allowedFrom = RESTAURANT_TRANSITIONS[status];
   if (!allowedFrom) {
     throw new HttpsError("invalid-argument", `Cannot move an order to ${status}.`);
   }
 
-  const refs = orderRefs(customerId, restaurantId, orderId);
+  const orderRequestRef = db
+    .collection("users")
+    .doc(restaurantId)
+    .collection("orderRequest")
+    .doc(orderId);
 
   return db.runTransaction(async (tx) => {
-    const [requestSnap, mySnap] = await tx.getAll(refs.orderRequest, refs.myOrder); // read both, so a concurrent cancel conflicts
+    const requestSnap = await tx.get(orderRequestRef);
     if (!requestSnap.exists) {
       throw new HttpsError("not-found", "Order not found.");
     }
     const current = requestSnap.data();
+    const refs = orderRefs(current.customerId, restaurantId, orderId); // customer comes from the order, not the caller
+    const mySnap = await tx.get(refs.myOrder); // read both, so a concurrent cancel conflicts with us
+    if (current.status === status) {
+      return { status, alreadyApplied: true }; // a retried call must not look like a failure
+    }
     if (current.status === STATUS.CANCELLED || (mySnap.exists && mySnap.get("status") === STATUS.CANCELLED)) {
       throw new HttpsError("failed-precondition", "This order was cancelled by the customer.");
     }
