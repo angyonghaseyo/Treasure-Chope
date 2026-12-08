@@ -65,8 +65,8 @@ function orderRefs(customerId, restaurantId, orderId) {
 
 // orders are stored twice (customer + restaurant), keep both in sync
 function updateBoth(batchOrTx, refs, fields) {
-  batchOrTx.update(refs.myOrder, fields);
-  batchOrTx.update(refs.orderRequest, fields);
+  batchOrTx.set(refs.myOrder, fields, { merge: true }); // merge so a missing copy cannot fail the whole webhook
+  batchOrTx.set(refs.orderRequest, fields, { merge: true });
 }
 
 // create order + payment intent
