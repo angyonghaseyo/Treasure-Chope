@@ -178,6 +178,9 @@ class OrderRequests extends Component {
                         <div className="col-12">
                             <h5>{order.userName}</h5>
                             <span className="order-status">{order.status}</span>
+                            {order.paymentStatus === "paid" && (
+                                <span className="badge badge-success ml-2">Paid S${Number(order.totalPrice || 0).toFixed(2)}</span>
+                            )}
                             {Object.keys(order.itemsList).map((itemKey) => {
                                 const item = order.itemsList[itemKey];
                                 return (

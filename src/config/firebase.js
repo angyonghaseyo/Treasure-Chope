@@ -1,11 +1,37 @@
 import * as firebase from "firebase";
 import "firebase/firestore";
+import "firebase/functions";
 import firebaseConfig from "./firebaseConfig";
 
 // Initialize Firebase
 firebase.initializeApp(firebaseConfig);
 
 const db = firebase.firestore();
+
+// cloud functions (stripe). region must match functions/index.js
+const functions = firebase
+  .app()
+  .functions(process.env.REACT_APP_FIREBASE_FUNCTIONS_REGION || "asia-southeast1");
+if (process.env.REACT_APP_FUNCTIONS_EMULATOR_URL) {
+  // for local testing with the emulator
+  functions.useFunctionsEmulator(process.env.REACT_APP_FUNCTIONS_EMULATOR_URL);
+}
+
+// server calculates the price and creates the order + payment intent
+async function createPaymentIntent(restaurantId, cartItemsList) {
+  const itemIds = cartItemsList.map((item) => item.id);
+  const result = await functions.httpsCallable("createPaymentIntent")({
+    restaurantId,
+    itemIds,
+  });
+  return result.data;
+}
+
+// refunds automatically if already paid
+async function cancelOrder(orderId) {
+  const result = await functions.httpsCallable("cancelOrder")({ orderId });
+  return result.data;
+}
 
 function updateUserProfile(userDetails) {
   return new Promise((resolve, reject) => {
@@ -238,66 +264,12 @@ function addItem(itemDetails) {
   });
 }
 
-function orderNow(cartItemsList, totalPrice, resDetails, userDetails, history) {
-  return new Promise((resolve, reject) => {
-    let user = firebase.auth().currentUser;
-    var uid;
-    if (user != null) {
-      uid = user.uid;
-    }
-    //changes made -e
-    // Destructure 'id' out and collect the rest of the properties into 'resDetailsWithoutId'
-    const { id, ...resDetailsWithoutId } = resDetails;
-
-    const myOrder = {
-      itemsList: cartItemsList,
-      totalPrice: totalPrice,
-      status: "PENDING",
-      //changes made -e
-      ...resDetailsWithoutId, // Spread the rest of the resDetails properties
-      customerId: uid,
-      restaurantId: resDetails.id,
-    };
-
-    const orderRequest = {
-      itemsList: cartItemsList,
-      totalPrice: totalPrice,
-      status: "PENDING",
-      ...userDetails,
-      //changes made -e
-      customerId: uid,
-      restaurantId: resDetails.id,
-    };
-
-    // console.log("myOrder => ", myOrder)
-    // console.log("orderRequest => ", orderRequest)
-    db.collection("users")
-      .doc(uid)
-      .collection("myOrder")
-      .add(myOrder)
-      .then((docRef) => {
-        // console.log(docRef.id)
-        db.collection("users")
-          .doc(resDetails.id)
-          .collection("orderRequest")
-          .doc(docRef.id)
-          .set(orderRequest)
-          .then((docRef) => {
-            // console.log("Document written with ID: ", docRef.id);
-            resolve("Successfully ordered");
-            // history.push("/my-orders");
-          })
-          .catch(function (error) {
-            console.error("Error adding document: ", error.message);
-            reject(error.message);
-          });
-      })
-      .catch(function (error) {
-        console.error("Error adding document: ", error.message);
-        reject(error.message);
-      });
-  });
-}
-
 export default firebase;
-export { signUp, logIn, addItem, orderNow, updateUserProfile };
+export {
+  signUp,
+  logIn,
+  addItem,
+  updateUserProfile,
+  createPaymentIntent,
+  cancelOrder,
+};

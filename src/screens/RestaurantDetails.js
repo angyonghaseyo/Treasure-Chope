@@ -4,14 +4,15 @@ import Navbar2 from "../components/Navbar2";
 import Footer from "../components/Footer";
 import firebase from "../config/firebase";
 import { connect } from "react-redux";
-import { orderNow } from "../config/firebase";
+import { createPaymentIntent, cancelOrder } from "../config/firebase";
+import { stripeConfigError } from "../config/stripe";
+import StripeCheckout from "../components/StripeCheckout";
 import Swal from "sweetalert2";
 
 import "bootstrap/dist/css/bootstrap.css";
 import "../App.css";
 
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import qrCodeImage from "../assets/images/qrCodeImage.png";
 
 class RestaurantDetails extends Component {
   constructor() {
@@ -27,6 +28,8 @@ class RestaurantDetails extends Component {
       totalPrice: 0,
       showCartList: false,
       reviews: [],
+      checkout: null,
+      startingPayment: false,
     };
   }
 
@@ -298,78 +301,28 @@ class RestaurantDetails extends Component {
   // }
 
   async handleConfirmOrderBtn() {
-    const { cartItemsList, totalPrice, resDetails, userDetails } = this.state;
+    const { cartItemsList, resDetails, userDetails } = this.state;
     console.log(cartItemsList.length);
     if (userDetails) {
       if (!userDetails.isRestaurant) {
         if (cartItemsList.length > 0) {
+          if (stripeConfigError) {
+            Swal.fire({ title: "Payments unavailable", text: stripeConfigError, type: "error" });
+            return;
+          }
+          this.setState({ startingPayment: true });
           try {
-            const history = this.props.history;
-            const orderNowReturn = await orderNow(
-              cartItemsList,
-              totalPrice,
-              resDetails,
-              userDetails,
-              history
-            );
-            console.log(orderNowReturn);
-
-            // Swal.fire({
-            //   title:
-            //     '<span style="color: #1d0a15; font-size: 18px;">Scan QR Code to Pay</span>',
-            //   html:
-            //     '<img src="' +
-            //     qrCodeImage +
-            //     '" alt="QR Code" style="width: 150px; height: auto;">' +
-            //     '<p style="color: #1d0a15; font-size: 16px;">Please scan the QR code to proceed with your payment.</p>',
-            //   confirmButtonText: '<span style="color: white;">Proceed</span>',
-            //   confirmButtonColor: "#1d0a15", // Button background color
-            //   focusConfirm: false,
-            //   preConfirm: () => {
-            //     return new Promise((resolve) => {
-            //       Swal.fire({
-            //         title:
-            //           '<span style="color: #1d0a15; font-size: 18px;">Success</span>',
-            //         text: "Successfully Ordered",
-            //         icon: "success",
-            //       }).then(() => {
-            //         history.push("/my-orders");
-            //         resolve();
-            //       });
-            //     });
-            //   },
-            // });
-            Swal.fire({
-              title:
-                '<span style="color: #1d0a15; font-size: 18px;">Scan QR Code to Pay</span>',
-              html:
-                '<img src="' +
-                qrCodeImage +
-                '" alt="QR Code" style="width: 150px; height: auto;">' +
-                '<p style="color: #1d0a15; font-size: 16px;">Please scan the QR code to proceed with your payment.</p>',
-              confirmButtonText: '<span style="color: white;">Proceed</span>',
-              confirmButtonColor: "#1d0a15",
-              focusConfirm: false,
-              preConfirm: () => {
-                return new Promise((resolve) => {
-                  Swal.fire({
-                    title: "Success",
-                    text: "Successfully Ordered",
-                    type: "success",
-                  }).then(() => {
-                    history.push("/my-orders");
-                    resolve();
-                  });
-                });
-              },
-            });
+            const checkout = await createPaymentIntent(resDetails.id, cartItemsList);
+            this.setState({ checkout });
           } catch (error) {
             console.log("Error in confirm order => ", error);
             Swal.fire({
               title: "Error",
-              text: error,
+              text: error.message || String(error),
               type: "error",
             });
+          } finally {
+            this.setState({ startingPayment: false });
           }
         } else {
           console.log("You have to select at least one item");
@@ -398,6 +351,31 @@ class RestaurantDetails extends Component {
       });
     }
   }
+
+  handlePaymentSuccess = (paymentStatus) => {
+    this.setState({ checkout: null, cartItemsList: [], totalPrice: 0 });
+    Swal.fire({
+      title: "Payment received",
+      text:
+        paymentStatus === "processing"
+          ? "Your payment is processing. The restaurant will see your order once it clears."
+          : "Thank you! Your order has been sent to the restaurant.",
+      type: "success",
+    }).then(() => {
+      this.props.history.push("/my-orders");
+    });
+  };
+
+  handlePaymentClosed = () => {
+    const { checkout } = this.state;
+    this.setState({ checkout: null });
+    // closed without paying, remove the unpaid order
+    if (checkout) {
+      cancelOrder(checkout.orderId).catch((error) =>
+        console.log("Could not cancel unpaid order => ", error)
+      );
+    }
+  };
 
   _renderMenuItemsList() {
     const { menuItemsList } = this.state;
@@ -565,9 +543,16 @@ class RestaurantDetails extends Component {
       totalPrice,
       cartItemsList,
       showCartList,
+      checkout,
+      startingPayment,
     } = this.state;
     return (
       <div>
+        <StripeCheckout
+          checkout={checkout}
+          onPaid={this.handlePaymentSuccess}
+          onClose={this.handlePaymentClosed}
+        />
         <div className="container-fluid res-details-cont1">
           <div className="">
             {/* <Navbar history={this.props.history} /> */}
@@ -754,10 +739,11 @@ class RestaurantDetails extends Component {
                       <div className="col-12">
                         <button
                           onClick={() => this.handleConfirmOrderBtn()}
+                          disabled={startingPayment}
                           type="button"
                           className="btn btn-warning btn-sm btn-block text-uppercase mr-2 mr-1 px-3"
                         >
-                          <b>Confirm Order</b>
+                          <b>{startingPayment ? "Starting payment..." : "Confirm & Pay"}</b>
                         </button>
                       </div>
                     </div>

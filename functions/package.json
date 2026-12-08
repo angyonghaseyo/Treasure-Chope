@@ -1,0 +1,21 @@
+{
+  "name": "treasure-chope-functions",
+  "private": true,
+  "description": "Cloud Functions for Stripe test-mode payments",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "serve": "firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log",
+    "test": "node --test",
+    "test:integration": "firebase emulators:exec --only firestore --project demo-treasure-chope \"node --test functions/integration/flow.js\""
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0",
+    "stripe": "^23.2.0"
+  }
+}

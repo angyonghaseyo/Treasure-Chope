@@ -6,7 +6,7 @@ import { my_order } from "../store/action";
 import "bootstrap/dist/css/bootstrap.css";
 import "../App.css";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import firebase from "../config/firebase";
+import firebase, { cancelOrder as cancelOrderOnServer } from "../config/firebase";
 
 class MyOrders extends Component {
   constructor() {
@@ -220,52 +220,40 @@ class MyOrders extends Component {
     }
   };
 
-  cancelOrder = (order) => {
-    console.log("Received order for cancellation:", order.id);
-  
-    // References to the order documents in Firebase Firestore
-    const userOrderRef = firebase.firestore()
-      .collection("users")
-      .doc(order.customerId)
-      .collection("myOrder")
-      .doc(order.id);
-  console.log(userOrderRef)
-    const restaurantOrderRef = firebase.firestore()
-      .collection("users")
-      .doc(order.restaurantId)
-      .collection("orderRequest")
-      .doc(order.id);
-  console.log(restaurantOrderRef)
-    // First check the order status from the user's perspective
-    userOrderRef.get().then(doc => {
-      if (!doc.exists) {
-        alert("No such order exists or it has already been deleted.");
-        return;
-      }
-      if (doc.data().status === "PENDING") {
-        // Delete the order from both user's and restaurant's collections
-        Promise.all([userOrderRef.delete(), restaurantOrderRef.delete()])
-          .then(() => {
-            alert("Order has been cancelled and deleted successfully.");
-            this.props.my_order(); // Refresh the order list
-          })
-          .catch((error) => {
-            console.error("Error deleting the order:", error);
-            alert("Failed to delete the order. Error: " + error.message);
-          });
-      } else {
-        alert("Order cannot be cancelled because it is not in 'PENDING' status.");
-      }
-    }).catch((error) => {
-      console.error("Error retrieving order details:", error);
-      alert("Failed to retrieve order details. Error: " + error.message);
-    });
+  cancelOrder = async (order) => {
+    // server handles the refund
+    try {
+      const result = await cancelOrderOnServer(order.id);
+      alert(
+        result && result.refunded
+          ? "Order cancelled. Your payment has been refunded (Stripe test mode)."
+          : "Order cancelled."
+      );
+    } catch (error) {
+      console.error("Error cancelling the order:", error);
+      alert("Failed to cancel the order. " + (error.message || ""));
+    }
   };
-  
-  
-  
-  
-  
+
+  _renderPaymentStatus(order) {
+    const labels = {
+      paid: "Paid",
+      unpaid: "Awaiting payment",
+      failed: "Payment failed",
+      refund_pending: "Refund pending",
+      refunded: "Refunded",
+      refund_failed: "Refund failed",
+    };
+    if (!order.paymentStatus || !labels[order.paymentStatus]) return null;
+    return (
+      <span
+        className={`badge ${order.paymentStatus === "paid" ? "badge-success" : "badge-secondary"}`}
+        style={{ marginRight: "10px" }}
+      >
+        {labels[order.paymentStatus]}
+      </span>
+    );
+  }
 
   // Modify the render method or specific component that renders each order
   _renderActiveOrders() {
@@ -273,7 +261,7 @@ class MyOrders extends Component {
     return myOrder
       ? myOrder
           .filter((order) =>
-            ["PENDING", "IN PROGRESS", "READY FOR COLLECTION"].includes(
+            ["AWAITING PAYMENT", "PENDING", "IN PROGRESS", "READY FOR COLLECTION"].includes(
               order.status
             )
           )
@@ -314,7 +302,8 @@ class MyOrders extends Component {
                       <div className="order-status" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
   <span className={`status-indicator ${order.status.toLowerCase()}`} ></span>
   <span style={{ marginRight: '10px' }}>{order.status}</span>
-  {order.status === "PENDING" && (
+  {this._renderPaymentStatus(order)}
+  {(order.status === "PENDING" || order.status === "AWAITING PAYMENT") && (
     <button
     onClick={() => {
       if (window.confirm('Do you want to confirm cancel order?')) {

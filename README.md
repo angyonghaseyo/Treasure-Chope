@@ -75,6 +75,16 @@ yarn start
 
 Open [http://localhost:3000](http://localhost:3000) to view it in your browser. The page will reload when you make changes.
 
+> If `npm install` stops with an `ERESOLVE` peer-dependency error (react-scripts 5 and
+> TypeScript 5), run `npm install --legacy-peer-deps` or use Yarn.
+
+### Payments (Stripe, test mode)
+
+Checkout uses Stripe in **test mode only**, through Firebase Cloud Functions in
+[`functions/`](functions/). Copy `.env.example` to `.env.local` and add your
+`pk_test_` key, then follow [STRIPE_SETUP.md](STRIPE_SETUP.md) to deploy the
+functions and connect the webhook. Pay with test card `4242 4242 4242 4242`.
+
 ## Live Demo
 
 Experience Treasure Chope in action: [Live Demo](https://treasure-chope.firebaseapp.com)
