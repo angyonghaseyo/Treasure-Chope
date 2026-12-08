@@ -31,6 +31,16 @@ const STATUS = {
   AWAITING_PAYMENT: "AWAITING PAYMENT",
   PENDING: "PENDING",
   CANCELLED: "CANCELLED",
+  IN_PROGRESS: "IN PROGRESS",
+  READY: "READY FOR COLLECTION",
+  COLLECTED: "COLLECTED",
+};
+
+// what the restaurant may move an order to, from where
+const RESTAURANT_TRANSITIONS = {
+  [STATUS.IN_PROGRESS]: [STATUS.PENDING],
+  [STATUS.READY]: [STATUS.IN_PROGRESS],
+  [STATUS.COLLECTED]: [STATUS.READY],
 };
 
 // don't copy these into order docs
@@ -299,13 +309,24 @@ exports.cancelOrder = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (request) =
       throw new HttpsError("not-found", "Order not found.");
     }
     const data = snap.data();
-    if (data.status !== STATUS.PENDING && data.status !== STATUS.AWAITING_PAYMENT) {
+    const refs = orderRefs(customerId, data.restaurantId, orderId);
+    const requestSnap = await tx.get(refs.orderRequest); // read the restaurant copy too, so its accept conflicts with us
+    const restaurantStatus = requestSnap.exists ? requestSnap.get("status") : data.status;
+    if (
+      data.status !== STATUS.PENDING &&
+      data.status !== STATUS.AWAITING_PAYMENT
+    ) {
       throw new HttpsError(
         "failed-precondition",
         "This order can no longer be cancelled because the restaurant has started on it."
       );
     }
-    const refs = orderRefs(customerId, data.restaurantId, orderId);
+    if (restaurantStatus !== STATUS.PENDING && restaurantStatus !== STATUS.AWAITING_PAYMENT) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This order can no longer be cancelled because the restaurant has started on it."
+      );
+    }
     const wasPaid = data.paymentStatus === "paid";
     updateBoth(tx, refs, {
       status: STATUS.CANCELLED,
@@ -353,4 +374,45 @@ exports.cancelOrder = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (request) =
     logger.info(`Could not cancel PaymentIntent for ${orderId}: ${err.message}`);
   }
   return { status: STATUS.CANCELLED, refunded: false };
+});
+
+// restaurant moves an order along. both copies change together so a cancel
+// landing at the same time cannot leave them disagreeing.
+exports.updateOrderStatus = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "You must be logged in.");
+  }
+  const restaurantId = request.auth.uid;
+  const { orderId, customerId, status } = request.data || {};
+  if (typeof orderId !== "string" || !orderId) {
+    throw new HttpsError("invalid-argument", "orderId is required.");
+  }
+  if (typeof customerId !== "string" || !customerId) {
+    throw new HttpsError("invalid-argument", "customerId is required.");
+  }
+  const allowedFrom = RESTAURANT_TRANSITIONS[status];
+  if (!allowedFrom) {
+    throw new HttpsError("invalid-argument", `Cannot move an order to ${status}.`);
+  }
+
+  const refs = orderRefs(customerId, restaurantId, orderId);
+
+  return db.runTransaction(async (tx) => {
+    const [requestSnap, mySnap] = await tx.getAll(refs.orderRequest, refs.myOrder); // read both, so a concurrent cancel conflicts
+    if (!requestSnap.exists) {
+      throw new HttpsError("not-found", "Order not found.");
+    }
+    const current = requestSnap.data();
+    if (current.status === STATUS.CANCELLED || (mySnap.exists && mySnap.get("status") === STATUS.CANCELLED)) {
+      throw new HttpsError("failed-precondition", "This order was cancelled by the customer.");
+    }
+    if (current.paymentStatus !== "paid") {
+      throw new HttpsError("failed-precondition", "This order has not been paid for.");
+    }
+    if (!allowedFrom.includes(current.status)) {
+      throw new HttpsError("failed-precondition", `Cannot go from ${current.status} to ${status}.`);
+    }
+    updateBoth(tx, refs, { status });
+    return { status };
+  });
 });

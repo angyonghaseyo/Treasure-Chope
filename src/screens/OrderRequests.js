@@ -1,7 +1,7 @@
 import React, { Component } from "react";
 import Navbar2 from "../components/Navbar2";
 import Footer from "../components/Footer";
-import firebase from "../config/firebase";
+import firebase, { updateOrderStatus } from "../config/firebase";
 import { connect } from "react-redux";
 import { order_request } from "../store/action";
 import "bootstrap/dist/css/bootstrap.css";
@@ -50,27 +50,11 @@ class OrderRequests extends Component {
   handleUpdateOrderStatus = (userUid, orderId, newStatus) => {
     const { userDetails } = this.state;
     const restaurantUid = userDetails.userUid;
-    // Step 1: Update the status in orderRequest and myOrder collections
+    // Step 1: the server moves both copies in one transaction
 
-    firebase
-      .firestore()
-      .collection("users")
-      .doc(restaurantUid)
-      .collection("orderRequest")
-      .doc(orderId)
-      .update({
-        status: newStatus,
-      })
+    updateOrderStatus(orderId, userUid, newStatus)
       .then(() => {
-        firebase
-          .firestore()
-          .collection("users")
-          .doc(userUid)
-          .collection("myOrder")
-          .doc(orderId)
-          .update({
-            status: newStatus,
-          })
+        Promise.resolve()
           .then(() => {
             // After successfully updating the order status, switch to the relevant tab
             if (newStatus === "IN PROGRESS") {
@@ -136,6 +120,9 @@ class OrderRequests extends Component {
               this.setState({ mainTab: "pastOrders" });
             }
           });
+      })
+      .catch((error) => {
+        alert(error.message || "Could not update this order."); // e.g. the customer cancelled first
       });
   };
 

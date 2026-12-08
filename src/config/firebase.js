@@ -33,6 +33,16 @@ async function cancelOrder(orderId) {
   return result.data;
 }
 
+// restaurant side. both order copies move together, server checks the transition
+async function updateOrderStatus(orderId, customerId, status) {
+  const result = await functions.httpsCallable("updateOrderStatus")({
+    orderId,
+    customerId,
+    status,
+  });
+  return result.data;
+}
+
 function updateUserProfile(userDetails) {
   return new Promise((resolve, reject) => {
     const {
@@ -267,4 +277,5 @@ export {
   updateUserProfile,
   createPaymentIntent,
   cancelOrder,
+  updateOrderStatus,
 };
