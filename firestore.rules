@@ -1,0 +1,67 @@
+rules_version = '2';
+
+// Order and payment fields are written by the Cloud Functions only. Clients may
+// still add a review and a rating, and restaurants still manage their own menu.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    match /users/{uid} {
+      // the landing page and the restaurant list are browsable while logged out
+      allow read: if true;
+      allow create: if isOwner(uid)
+                    && !request.resource.data.keys().hasAny(['userPassword']);
+      // a customer rating a restaurant bumps these two counters on someone else's profile
+      allow update: if (isOwner(uid)
+                        && !request.resource.data.keys().hasAny(['userPassword']))
+                    || (signedIn()
+                        && changedKeys().hasOnly(['totalRatingSummation', 'totalOrdersRated']));
+      allow delete: if false;
+
+      match /myOrder/{orderId} {
+        allow read: if isOwner(uid);
+        allow create, delete: if false; // createPaymentIntent writes this
+        allow update: if isOwner(uid) && changedKeys().hasOnly(['review', 'rating']);
+      }
+
+      match /orderRequest/{orderId} {
+        allow read: if isOwner(uid);
+        allow create, delete: if false; // createPaymentIntent writes this
+        allow update: if signedIn() && changedKeys().hasOnly(['review', 'rating']);
+      }
+
+      match /menuItems/{itemId} {
+        allow read: if true; // menus are public
+        allow write: if isOwner(uid);
+      }
+    }
+
+    // archive of collected orders, keyed by restaurant and by customer. a
+    // restaurant writes both its own and the customer's copy, so this stays
+    // open to any signed-in user until archiving moves server side too.
+    match /orders/{ownerUid} {
+      allow read: if true; // the landing page counts orders served
+      allow write: if signedIn();
+
+      match /{document=**} {
+        allow read: if true;
+        allow write: if signedIn();
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
