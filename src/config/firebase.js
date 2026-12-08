@@ -81,6 +81,26 @@ function updateUserDetailsInFirestore(userUid, userDetails) {
   return db.collection("users").doc(userUid).update(userDetails);
 }
 
+function uploadProfileImage(uid, userProfileImage) {
+  return new Promise((resolve) => {
+    if (!userProfileImage) {
+      resolve(""); // no image chosen, sign-up still proceeds
+      return;
+    }
+    firebase
+      .storage()
+      .ref()
+      .child(`userProfileImage/${uid}/` + userProfileImage.name)
+      .put(userProfileImage)
+      .then((url) => url.ref.getDownloadURL())
+      .then((userProfileImageUrl) => resolve(userProfileImageUrl))
+      .catch((error) => {
+        console.log("Profile image upload failed, continuing without it:", error.message); // never block sign-up on storage
+        resolve("");
+      });
+  });
+}
+
 
 function signUp(userDetails) {
   return new Promise((resolve, reject) => {
@@ -110,63 +130,40 @@ function signUp(userDetails) {
         if (user != null) {
           uid = user.uid;
         }
-        firebase
-          .storage()
-          .ref()
-          .child(`userProfileImage/${uid}/` + userProfileImage.name)
-          .put(userProfileImage)
-          .then((url) => {
-            url.ref
-              .getDownloadURL()
-              .then((success) => {
-                const userProfileImageUrl = success;
-                console.log(userProfileImageUrl);
-                const userDetailsForDb = {
-                  userName: userName,
-                  userEmail: userEmail,
-                  userPassword: userPassword,
-                  userCity: userCity,
-                  userCountry: userCountry,
-                  userGender: userGender,
-                  userAge: userAge,
-                  userUid: uid,
-                  isRestaurant: isRestaurant,
-                  userProfileImageUrl: userProfileImageUrl,
-                  typeOfFood: typeOfFood,
-                  restaurantDescription: restaurantDescription,
-                  userFavorites: userFavorites, // Include favourites array in userDetailsForDb
-                };
-                db.collection("users")
-                  .doc(uid)
-                  .set(userDetailsForDb)
-                  .then((docRef) => {
-                    // console.log("Document written with ID: ", docRef.id);
-                    if (userDetailsForDb.isRestaurant) {
-                      userDetails.propsHistory.push("/order-requests");
-                      resolve(userDetailsForDb);
-                    } else {
-                      userDetails.propsHistory.push("/");
-                      resolve(userDetailsForDb);
-                    }
-                  })
-                  .catch(function (error) {
-                    console.error("Error adding document: ", error);
-                    reject(error);
-                  });
-              })
-              .catch((error) => {
-                // Handle Errors here.
-                let errorMessage = error.message;
-                console.log("Error in getDownloadURL function", errorMessage);
-                reject(errorMessage);
-              });
-          })
-          .catch((error) => {
-            // Handle Errors here.
-            let errorMessage = error.message;
-            console.log("Error in Image Uploading", errorMessage);
-            reject(errorMessage);
-          });
+        uploadProfileImage(uid, userProfileImage).then((userProfileImageUrl) => {
+          const userDetailsForDb = {
+            userName: userName,
+            userEmail: userEmail,
+            userPassword: userPassword,
+            userCity: userCity,
+            userCountry: userCountry,
+            userGender: userGender,
+            userAge: userAge,
+            userUid: uid,
+            isRestaurant: isRestaurant,
+            userProfileImageUrl: userProfileImageUrl,
+            typeOfFood: typeOfFood,
+            restaurantDescription: restaurantDescription,
+            userFavorites: userFavorites, // Include favourites array in userDetailsForDb
+          };
+          db.collection("users")
+            .doc(uid)
+            .set(userDetailsForDb)
+            .then((docRef) => {
+              // console.log("Document written with ID: ", docRef.id);
+              if (userDetailsForDb.isRestaurant) {
+                userDetails.propsHistory.push("/order-requests");
+                resolve(userDetailsForDb);
+              } else {
+                userDetails.propsHistory.push("/");
+                resolve(userDetailsForDb);
+              }
+            })
+            .catch(function (error) {
+              console.error("Error adding document: ", error);
+              reject(error);
+            });
+        });
       })
       .catch((error) => {
         var errorMessage = error.message;
