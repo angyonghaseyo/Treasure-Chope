@@ -11,13 +11,22 @@ taking any money. It now charges a card through Stripe, in test mode only.
 3. The browser confirms the card with Stripe directly. The card never reaches us.
 4. Stripe calls `stripeWebhook`. That is the only thing that marks an order paid
    and moves it to `PENDING`, where the restaurant sees it.
-5. `cancelOrder` is for an order that has not been paid for. It cancels the
-   PaymentIntent first, so no payment can land afterwards.
+5. `cancelOrder` on an unpaid order cancels the PaymentIntent first, so no
+   payment can land afterwards. If Stripe refuses the cancellation because the
+   money is still moving (`processing`, `requires_action`), the order is left
+   open and the customer is asked to wait -- cancelling then would strand a
+   payment on a cancelled order. If the payment already succeeded, it is
+   recorded and then refunded.
 
-There is no refund code. **A paid order is refunded by a person, in the Stripe
-dashboard** (Payments → the payment → Refund). The customer is told to contact
-the restaurant. This is deliberate: automated refunds were tried and were the
-source of every money bug found in review.
+Cancelling a **paid** order refunds it through Stripe and marks the order
+`refunded`. If the refund comes back pending it settles via the `refund.updated`
+webhook; if it fails, the order stays visible to the customer with a button to
+ask again, and each attempt uses a fresh idempotency key because Stripe replays
+a cached error for 24 hours.
+
+A refund made by hand in the Stripe dashboard also reaches the order through the
+same webhook. A refund of only part of the charge does **not** settle the order,
+so the restaurant can still fulfil food that is still paid for.
 
 ## What you need
 
@@ -85,6 +94,11 @@ here, not just a different key.
 `amountCents`, `paymentIntentId`, `paidAt` or `currency` on an order, and cannot
 move an unpaid order to `PENDING`. Everything else keeps the access it had.
 
+An unpaid order cannot be moved to a status that means the restaurant is working
+on it, and a paid order cannot be deleted, because it is the record the payment
+reconciles against. An unpaid or pre-Stripe order can still be deleted, which is
+what the deployed site does when a customer cancels.
+
 Known limitation, unchanged from before: any signed-in user can still write other
 people's orders, profiles, menus and the archive. That was true before this
 change and is a separate piece of work.
@@ -100,8 +114,9 @@ npm run build && firebase deploy --only hosting
 ```
 
 Add the webhook endpoint in the Stripe dashboard pointing at the deployed
-`stripeWebhook` URL, subscribed to `payment_intent.succeeded` and
-`payment_intent.payment_failed`, and use the signing secret it gives you.
+`stripeWebhook` URL, subscribed to `payment_intent.succeeded`,
+`payment_intent.payment_failed` and `refund.updated`, and use the signing secret
+it gives you.
 
 The rules can be deployed before the new site because orders written by the
 currently deployed version carry no payment fields, so they still pass.

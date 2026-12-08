@@ -233,7 +233,14 @@ class MyOrders extends Component {
   };
 
   _renderPaymentStatus(order) {
-    const labels = { paid: "Paid", unpaid: "Awaiting payment", failed: "Payment failed" };
+    const labels = {
+      paid: "Paid",
+      unpaid: "Awaiting payment",
+      failed: "Payment failed",
+      refund_pending: "Refund on its way",
+      refunded: "Refunded",
+      refund_failed: "Refund did not go through",
+    };
     const label = labels[order.paymentStatus];
     if (!label) return null;
     return (
@@ -252,10 +259,13 @@ class MyOrders extends Component {
     return myOrder
       ? myOrder
           .filter((order) =>
-            // an order waiting to be paid is active too, or it cannot be cancelled
+            // waiting to be paid, so it can be cancelled; and cancelled while a
+            // refund is still owed, so the customer can see it and ask again
             ["AWAITING PAYMENT", "PENDING", "IN PROGRESS", "READY FOR COLLECTION"].includes(
               order.status
-            )
+            ) ||
+            (order.status === "CANCELLED" &&
+              ["refund_pending", "refund_failed"].includes(order.paymentStatus))
           )
           .map((order) => (
             <div className="order-card" key={order.id}>
@@ -292,10 +302,12 @@ class MyOrders extends Component {
                         {item.itemTitle} ${item.itemPrice} Surprise Box
                       </h5>
                       <div className="order-status" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
-  <span className={`status-indicator ${order.status.toLowerCase()}`} ></span>
+  <span className={`status-indicator ${order.status.toLowerCase().replace(/ /g, "-")}`} ></span>
   <span style={{ marginRight: '10px' }}>{order.status}</span>
   {this._renderPaymentStatus(order)}
-  {(order.status === "PENDING" || order.status === "AWAITING PAYMENT") && (
+  {(order.status === "PENDING" ||
+    order.status === "AWAITING PAYMENT" ||
+    ["refund_pending", "refund_failed"].includes(order.paymentStatus)) && (
     <button
     onClick={() => {
       if (window.confirm('Do you want to confirm cancel order?')) {

@@ -20,16 +20,24 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys();
     }
 
-    // an unpaid order must not be presented to the restaurant as a confirmed one
-    function confirmsUnpaidOrder() {
-      return request.resource.data.status == 'PENDING'
-             && resource.data.paymentStatus == 'unpaid';
+    // a status that means the restaurant has accepted the order and is working on it
+    function worksOnOrder() {
+      return request.resource.data.status in
+             ['PENDING', 'IN PROGRESS', 'READY FOR COLLECTION', 'COLLECTED'];
+    }
+
+    // an order nobody has paid for must not be presented to the restaurant as work.
+    // get() with a default, because an order written before Stripe has no such
+    // field and reading a missing key errors, which would deny the write.
+    function advancesUnpaidOrder() {
+      return worksOnOrder()
+             && resource.data.get('paymentStatus', '') in ['unpaid', 'failed'];
     }
 
     function orderWriteIsHonest() {
       return signedIn()
              && !changedKeys().hasAny(paymentFields())
-             && !confirmsUnpaidOrder();
+             && !advancesUnpaidOrder();
     }
 
     match /users/{uid} {
@@ -46,7 +54,7 @@ service cloud.firestore {
         allow create: if signedIn()
                       && !request.resource.data.keys().hasAny(paymentFields());
         allow update: if orderWriteIsHonest();
-        allow delete: if signedIn();
+        allow delete: if signedIn() && resource.data.get('paymentStatus', '') != 'paid';
       }
 
       // the restaurant's copy of the same order
@@ -55,7 +63,7 @@ service cloud.firestore {
         allow create: if signedIn()
                       && !request.resource.data.keys().hasAny(paymentFields());
         allow update: if orderWriteIsHonest();
-        allow delete: if signedIn();
+        allow delete: if signedIn() && resource.data.get('paymentStatus', '') != 'paid';
       }
     }
 

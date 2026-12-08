@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import Modal from "react-bootstrap/Modal";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
-import { stripePromise } from "../config/stripe";
+import { stripePromise, stripeConfigError } from "../config/stripe";
 
 const BRAND = "#1d0a15";
 
@@ -71,6 +71,11 @@ export default function StripeCheckout({ checkout, onPaid, onClose }) {
         <Modal.Title style={{ color: BRAND, fontSize: "18px" }}>Pay for your order</Modal.Title>
       </Modal.Header>
       <Modal.Body>
+        {stripeConfigError && (
+          <div className="alert alert-danger py-2" style={{ fontSize: "13px" }} role="alert">
+            {stripeConfigError}
+          </div>
+        )}
         <div
           className="alert alert-warning py-2"
           style={{ fontSize: "13px" }}

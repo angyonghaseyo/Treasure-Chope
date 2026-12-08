@@ -175,10 +175,6 @@ describe("everything the app did before still works", () => {
     await assertSucceeds(asRestaurant().doc(theirOrder).update({ status: "IN PROGRESS" }));
   });
 
-  test("an order can still be deleted", async () => {
-    await assertSucceeds(asCustomer().doc(myOrder).delete());
-  });
-
   test("profiles, menus and the archive are untouched", async () => {
     await assertSucceeds(asCustomer().doc(`users/${CUSTOMER}`).update({ userCity: "Singapore" }));
     await assertSucceeds(
@@ -197,5 +193,73 @@ describe("everything the app did before still works", () => {
         .set({ userName: "Cust", isRestaurant: false, userPassword: "secret" });
     });
     await assertSucceeds(asCustomer().doc(`users/${CUSTOMER}`).update({ userCity: "Singapore" }));
+  });
+});
+
+describe("an unpaid order cannot be turned into work for the restaurant", () => {
+  const theirOrder = `users/${RESTAURANT}/orderRequest/${ORDER}`;
+
+  async function seedUnpaidOrder() {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc(theirOrder)
+        .set(paidOrder({ paymentStatus: "unpaid", status: "AWAITING PAYMENT" }));
+    });
+  }
+
+  for (const status of ["PENDING", "IN PROGRESS", "READY FOR COLLECTION", "COLLECTED"]) {
+    test(`it cannot be moved to ${status}`, async () => {
+      await seedUnpaidOrder();
+      await assertFails(asRestaurant().doc(theirOrder).update({ status }));
+      await assertFails(asCustomer().doc(theirOrder).update({ status }));
+    });
+  }
+
+  test("nor after a declined payment", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc(theirOrder)
+        .set(paidOrder({ paymentStatus: "failed", status: "AWAITING PAYMENT" }));
+    });
+    await assertFails(asRestaurant().doc(theirOrder).update({ status: "IN PROGRESS" }));
+  });
+
+  test("but it can still be cancelled", async () => {
+    await seedUnpaidOrder();
+    await assertSucceeds(asCustomer().doc(theirOrder).update({ status: "CANCELLED" }));
+  });
+});
+
+describe("a paid order is a record of money", () => {
+  test("it cannot be deleted to hide the payment", async () => {
+    await assertFails(asCustomer().doc(`users/${CUSTOMER}/myOrder/${ORDER}`).delete());
+    await assertFails(asRestaurant().doc(`users/${RESTAURANT}/orderRequest/${ORDER}`).delete());
+  });
+
+  test("an unpaid or pre-Stripe one can still be deleted, as before", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await db.doc(`users/${CUSTOMER}/myOrder/unpaid_1`).set(paidOrder({ paymentStatus: "unpaid" }));
+      await db.doc(`users/${CUSTOMER}/myOrder/legacy_1`).set({ status: "PENDING", totalPrice: 3.5 });
+    });
+    await assertSucceeds(asCustomer().doc(`users/${CUSTOMER}/myOrder/unpaid_1`).delete());
+    await assertSucceeds(asCustomer().doc(`users/${CUSTOMER}/myOrder/legacy_1`).delete());
+  });
+});
+
+describe("a legacy order that stays PENDING can still be written", () => {
+  test("a review on a PENDING order with no payment fields is allowed", async () => {
+    // reading a missing key errors in rules, which would deny the write
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc(`users/${CUSTOMER}/myOrder/legacy_2`)
+        .set({ status: "PENDING", totalPrice: 3.5, customerId: CUSTOMER });
+    });
+    await assertSucceeds(
+      asCustomer().doc(`users/${CUSTOMER}/myOrder/legacy_2`).update({ review: "Nice", rating: 4 })
+    );
   });
 });
