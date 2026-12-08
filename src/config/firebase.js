@@ -1,11 +1,33 @@
 import * as firebase from "firebase";
 import "firebase/firestore";
+import "firebase/functions";
 import firebaseConfig from "./firebaseConfig";
 
 // Initialize Firebase
 firebase.initializeApp(firebaseConfig);
 
 const db = firebase.firestore();
+
+// Cloud Functions. The region must match setGlobalOptions in functions/index.js.
+const functions = firebase
+  .app()
+  .functions(process.env.REACT_APP_FIREBASE_FUNCTIONS_REGION || "asia-southeast1");
+if (process.env.REACT_APP_FUNCTIONS_EMULATOR_URL) {
+  functions.useFunctionsEmulator(process.env.REACT_APP_FUNCTIONS_EMULATOR_URL);
+}
+
+// The server prices the basket from the menu and opens the payment.
+async function createPaymentIntent(restaurantId, cartItemsList) {
+  const itemIds = cartItemsList.map((item) => item.id);
+  const result = await functions.httpsCallable("createPaymentIntent")({ restaurantId, itemIds });
+  return result.data;
+}
+
+// Only an unpaid order. A paid one is refunded by the restaurant in Stripe.
+async function cancelOrder(orderId) {
+  const result = await functions.httpsCallable("cancelOrder")({ orderId });
+  return result.data;
+}
 
 function updateUserProfile(userDetails) {
   return new Promise((resolve, reject) => {
@@ -52,7 +74,8 @@ function updateUserProfile(userDetails) {
 }
 
 function updateUserDetailsInFirestore(userUid, userDetails) {
-  return db.collection("users").doc(userUid).update(userDetails);
+  const { userPassword, ...safeDetails } = userDetails; // belongs in Auth, not Firestore
+  return db.collection("users").doc(userUid).update(safeDetails);
 }
 
 
@@ -300,4 +323,12 @@ function orderNow(cartItemsList, totalPrice, resDetails, userDetails, history) {
 }
 
 export default firebase;
-export { signUp, logIn, addItem, orderNow, updateUserProfile };
+export {
+  signUp,
+  logIn,
+  addItem,
+  orderNow,
+  updateUserProfile,
+  createPaymentIntent,
+  cancelOrder,
+};

@@ -1,0 +1,67 @@
+rules_version = '2';
+
+// This file changes one thing: a browser can no longer write the fields that say
+// an order was paid for. Everything else keeps the access it had before, because
+// rules are OR'd -- a broad `allow` anywhere would cancel the guard below, so each
+// path is listed rather than covered by a wildcard.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // written by the Cloud Functions from Stripe's own events, never by a client
+    function paymentFields() {
+      return ['paymentStatus', 'amountCents', 'paymentIntentId', 'paidAt', 'currency'];
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // an unpaid order must not be presented to the restaurant as a confirmed one
+    function confirmsUnpaidOrder() {
+      return request.resource.data.status == 'PENDING'
+             && resource.data.paymentStatus == 'unpaid';
+    }
+
+    function orderWriteIsHonest() {
+      return signedIn()
+             && !changedKeys().hasAny(paymentFields())
+             && !confirmsUnpaidOrder();
+    }
+
+    match /users/{uid} {
+      allow read, write: if true; // unchanged
+
+      match /menuItems/{itemId} {
+        allow read, write: if true; // unchanged
+      }
+
+      // the customer's copy of an order
+      match /myOrder/{orderId} {
+        allow read: if true;
+        // orders from before Stripe carry no payment fields, so they still create
+        allow create: if signedIn()
+                      && !request.resource.data.keys().hasAny(paymentFields());
+        allow update: if orderWriteIsHonest();
+        allow delete: if signedIn();
+      }
+
+      // the restaurant's copy of the same order
+      match /orderRequest/{orderId} {
+        allow read: if true;
+        allow create: if signedIn()
+                      && !request.resource.data.keys().hasAny(paymentFields());
+        allow update: if orderWriteIsHonest();
+        allow delete: if signedIn();
+      }
+    }
+
+    // archive of collected orders, and the counts the landing page reads
+    match /orders/{ownerUid}/{document=**} {
+      allow read, write: if true; // unchanged
+    }
+  }
+}
