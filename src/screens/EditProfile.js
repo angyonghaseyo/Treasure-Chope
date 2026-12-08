@@ -55,7 +55,6 @@ class EditProfile extends Component {
       "userCountry",
       "restaurantDescription",
       "userCity",
-      "userPassword",
       "userProfileImageUrl",
       "userEmail",
       "userName",
@@ -208,7 +207,6 @@ renderProfileView = () => {
     let order = [
       { key: "userName", label: "Username" },
       { key: "userEmail", label: "Email" },
-      { key: "userPassword", label: "Password", type: "password" },
       { key: "userCity", label: "City" },
     ];
   

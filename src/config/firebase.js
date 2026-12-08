@@ -39,7 +39,6 @@ function updateUserProfile(userDetails) {
       userUid,
       userName,
       userEmail,
-      userPassword,
       userCity,
       userCountry,
       userGender,
@@ -78,7 +77,8 @@ function updateUserProfile(userDetails) {
 }
 
 function updateUserDetailsInFirestore(userUid, userDetails) {
-  return db.collection("users").doc(userUid).update(userDetails);
+  const { userPassword, ...safeUserDetails } = userDetails; // the password belongs in Auth, never in Firestore
+  return db.collection("users").doc(userUid).update(safeUserDetails);
 }
 
 function uploadProfileImage(uid, userProfileImage) {
@@ -107,7 +107,6 @@ function signUp(userDetails) {
     const {
       userName,
       userEmail,
-      userPassword,
       userCity,
       userCountry,
       userGender,
@@ -134,7 +133,6 @@ function signUp(userDetails) {
           const userDetailsForDb = {
             userName: userName,
             userEmail: userEmail,
-            userPassword: userPassword,
             userCity: userCity,
             userCountry: userCountry,
             userGender: userGender,
