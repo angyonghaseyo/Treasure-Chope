@@ -23,7 +23,6 @@ class EditProfile extends Component {
         userEmail: "",
         userGender: "",
         userName: "",
-        userPassword: "",
         userProfileImageUrl: "",
       },
     };
@@ -55,7 +54,6 @@ class EditProfile extends Component {
       "userCountry",
       "restaurantDescription",
       "userCity",
-      "userPassword",
       "userProfileImageUrl",
       "userEmail",
       "userName",
@@ -64,7 +62,7 @@ class EditProfile extends Component {
     if (editableFields.includes(key)) {
       return (
         <input
-          type={key === "userPassword" ? "password" : "text"}
+          type="text"
           value={value}
           onChange={(e) => this.handleChange(key, e.target.value)}
         />
@@ -125,7 +123,15 @@ class EditProfile extends Component {
 
     this.setState({ loading: true });
     try {
-      await userRef.update(this.state.profile);
+      // Never written back: an older profile may still hold a copy of the password
+      // (Firebase Auth owns the real one), and the rating counters are the server's.
+      const {
+        userPassword,
+        totalRatingSummation,
+        totalOrdersRated,
+        ...profile
+      } = this.state.profile;
+      await userRef.update(profile);
       this.setState({ editMode: false }, () => {
         this.fetchUserProfile();
         alert("Profile updated successfully!");
@@ -208,7 +214,6 @@ renderProfileView = () => {
     let order = [
       { key: "userName", label: "Username" },
       { key: "userEmail", label: "Email" },
-      { key: "userPassword", label: "Password", type: "password" },
       { key: "userCity", label: "City" },
     ];
   

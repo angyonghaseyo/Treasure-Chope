@@ -4,7 +4,7 @@ import Navbar2 from "../components/Navbar2";
 import Footer from "../components/Footer";
 import firebase from "../config/firebase";
 import { connect } from "react-redux";
-import { createPaymentIntent, cancelOrder } from "../config/firebase";
+import { createPaymentIntent, checkPayment, cancelOrder } from "../config/firebase";
 import StripeCheckout from "../components/StripeCheckout";
 import Swal from "sweetalert2";
 
@@ -25,6 +25,7 @@ class RestaurantDetails extends Component {
       tab3Content: false,
       cartItemsList: [],
       checkout: null,
+      startingPayment: false,
       totalPrice: 0,
       showCartList: false,
       reviews: [],
@@ -207,7 +208,7 @@ class RestaurantDetails extends Component {
     query.onSnapshot((snapshot) => {
       const menuItemsList = [];
       snapshot.forEach((doc) => {
-        const obj = { id: doc.id, ...doc.data() };
+        const obj = { ...doc.data(), id: doc.id }; // the document's own id wins over any stored id field
         menuItemsList.push(obj);
       });
       this.setState({
@@ -298,11 +299,26 @@ class RestaurantDetails extends Component {
   //   }
   // }
 
-  // the webhook is what marks the order paid, so there is nothing to write here
-  handlePaid = () => {
-    this.setState({ checkout: null });
-    Swal.fire({ title: "Payment received", text: "Your order is on its way.", type: "success" })
-      .then(() => this.props.history.push("/my-orders"));
+  // The card is held, not charged: the restaurant accepting the order charges it.
+  // The server is asked to bring the order up to date now rather than waiting on
+  // Stripe's webhook, which still arrives and makes the same change.
+  handlePaid = async (paymentIntentStatus) => {
+    const { checkout } = this.state;
+    // stays blocked until the page moves on, so the same basket cannot be ordered twice
+    this.setState({ checkout: null, startingPayment: true });
+    const held = paymentIntentStatus === "requires_capture" || paymentIntentStatus === "succeeded";
+    if (checkout) {
+      await checkPayment(checkout.orderId).catch((error) =>
+        console.log("Could not check the payment; the webhook will => ", error)
+      );
+    }
+    Swal.fire({
+      title: held ? "Order placed" : "Payment started",
+      text: held
+        ? "Your card is held and will be charged when the restaurant accepts your order. You can cancel from My Orders until then."
+        : "Your payment is still going through. The order appears once it clears.",
+      type: held ? "success" : "info",
+    }).then(() => this.props.history.push("/my-orders"));
   };
 
   // closed without paying, so take the unpaid order back out
@@ -310,9 +326,16 @@ class RestaurantDetails extends Component {
     const { checkout } = this.state;
     this.setState({ checkout: null });
     if (checkout) {
-      cancelOrder(checkout.orderId).catch((error) =>
-        console.log("Could not cancel the unpaid order => ", error)
-      );
+      cancelOrder(checkout.orderId).catch((error) => {
+        console.log("Could not cancel the unpaid order => ", error);
+        Swal.fire({
+          title: "Order not cancelled",
+          text:
+            (error && error.message) ||
+            "We could not cancel that order. You can cancel it from My Orders.",
+          type: "warning",
+        });
+      });
     }
   };
 
@@ -321,6 +344,8 @@ class RestaurantDetails extends Component {
     if (userDetails) {
       if (!userDetails.isRestaurant) {
         if (cartItemsList.length > 0) {
+          if (this.state.startingPayment || this.state.checkout) return; // no double orders
+          this.setState({ startingPayment: true });
           try {
             // the server prices the basket and opens the payment
             const checkout = await createPaymentIntent(resDetails.id, cartItemsList);
@@ -332,6 +357,8 @@ class RestaurantDetails extends Component {
               text: error.message || String(error),
               type: "error",
             });
+          } finally {
+            this.setState({ startingPayment: false });
           }
         } else {
           console.log("You have to select at least one item");
@@ -717,9 +744,10 @@ class RestaurantDetails extends Component {
                         <button
                           onClick={() => this.handleConfirmOrderBtn()}
                           type="button"
+                          disabled={this.state.startingPayment}
                           className="btn btn-warning btn-sm btn-block text-uppercase mr-2 mr-1 px-3"
                         >
-                          <b>Confirm Order</b>
+                          <b>{this.state.startingPayment ? "Starting..." : "Confirm Order"}</b>
                         </button>
                       </div>
                     </div>

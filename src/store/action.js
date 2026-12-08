@@ -63,7 +63,7 @@ const restaurant_list = () => {
             const restaurantList = [];
             snapshot.forEach(doc => {
                 if (doc.data().isRestaurant) {
-                    const obj = { id: doc.id, ...doc.data() }
+                    const obj = { ...doc.data(), id: doc.id } // the document's own id wins over any stored id field
                     restaurantList.push(obj);
                 }
             })
@@ -84,7 +84,7 @@ const order_request = () => {
                 db.collection('users').doc(user.uid).collection("orderRequest").onSnapshot(snapshot => {
                     const orderRequest = [];
                     snapshot.forEach(doc => {
-                        const obj = { id: doc.id, ...doc.data() }
+                        const obj = { ...doc.data(), id: doc.id } // the document's own id wins over any stored id field
                         // console.log("Order Request From Action => ", obj)
                         orderRequest.push(obj)
                     })
@@ -106,7 +106,7 @@ const my_order = () => {
                 db.collection('users').doc(user.uid).collection("myOrder").onSnapshot(snapshot => {
                     const myOrder = [];
                     snapshot.forEach(doc => {
-                        const obj = { id: doc.id, ...doc.data() }
+                        const obj = { ...doc.data(), id: doc.id } // the document's own id wins over any stored id field
                         // console.log("Order Request From Action => ", obj)
                         myOrder.push(obj)
                     })
@@ -128,7 +128,7 @@ const my_foods = () => {
                 db.collection('users').doc(user.uid).collection("menuItems").onSnapshot(snapshot => {
                     const myFoods = [];
                     snapshot.forEach(doc => {
-                        const obj = { id: doc.id, ...doc.data() }
+                        const obj = { ...doc.data(), id: doc.id } // the document's own id wins over any stored id field
                         // console.log("Order Request From Action => ", obj)
                         myFoods.push(obj)
                     })

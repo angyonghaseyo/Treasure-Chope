@@ -12,21 +12,44 @@ const db = firebase.firestore();
 const functions = firebase
   .app()
   .functions(process.env.REACT_APP_FIREBASE_FUNCTIONS_REGION || "asia-southeast1");
-if (process.env.REACT_APP_FUNCTIONS_EMULATOR_URL) {
+// Development only: `npm run build` reads .env.local too, and a production bundle
+// pointing at localhost would break every order on the live site.
+if (process.env.NODE_ENV === "development" && process.env.REACT_APP_FUNCTIONS_EMULATOR_URL) {
   functions.useFunctionsEmulator(process.env.REACT_APP_FUNCTIONS_EMULATOR_URL);
 }
 
-// The server prices the basket from the menu and opens the payment.
-async function createPaymentIntent(restaurantId, cartItemsList) {
-  const itemIds = cartItemsList.map((item) => item.id);
-  const result = await functions.httpsCallable("createPaymentIntent")({ restaurantId, itemIds });
+// Every change to an order is made by the server; the browser only reads orders.
+async function callServer(name, data) {
+  const result = await functions.httpsCallable(name)(data);
   return result.data;
 }
 
-// Only an unpaid order. A paid one is refunded by the restaurant in Stripe.
-async function cancelOrder(orderId) {
-  const result = await functions.httpsCallable("cancelOrder")({ orderId });
-  return result.data;
+// The server prices the basket from the menu and holds the card.
+function createPaymentIntent(restaurantId, cartItemsList) {
+  return callServer("createPaymentIntent", {
+    restaurantId,
+    itemIds: cartItemsList.map((item) => item.id),
+  });
+}
+
+// After checkout: brings the order up to date with the payment.
+function checkPayment(orderId) {
+  return callServer("checkPayment", { orderId });
+}
+
+// Before the restaurant accepts: releases the hold on the card.
+function cancelOrder(orderId) {
+  return callServer("cancelOrder", { orderId });
+}
+
+// The restaurant's steps. Accepting is what charges the customer's card.
+function advanceOrder(orderId, status) {
+  return callServer("advanceOrder", { orderId, status });
+}
+
+// A review of a collected order; the server also counts the rating.
+function submitReview(orderId, review, rating) {
+  return callServer("submitReview", { orderId, review, rating });
 }
 
 function updateUserProfile(userDetails) {
@@ -81,10 +104,10 @@ function updateUserDetailsInFirestore(userUid, userDetails) {
 
 function signUp(userDetails) {
   return new Promise((resolve, reject) => {
+    // the password goes to Firebase Auth below and is never stored in the profile
     const {
       userName,
       userEmail,
-      userPassword,
       userCity,
       userCountry,
       userGender,
@@ -121,7 +144,6 @@ function signUp(userDetails) {
                 const userDetailsForDb = {
                   userName: userName,
                   userEmail: userEmail,
-                  userPassword: userPassword,
                   userCity: userCity,
                   userCountry: userCountry,
                   userGender: userGender,
@@ -330,5 +352,8 @@ export {
   orderNow,
   updateUserProfile,
   createPaymentIntent,
+  checkPayment,
   cancelOrder,
+  advanceOrder,
+  submitReview,
 };

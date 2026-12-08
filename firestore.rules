@@ -1,9 +1,9 @@
 rules_version = '2';
 
-// This file changes one thing: a browser can no longer write the fields that say
-// an order was paid for. Everything else keeps the access it had before, because
-// rules are OR'd -- a broad `allow` anywhere would cancel the guard below, so each
-// path is listed rather than covered by a wildcard.
+// Orders, the archive and the rating counters are written only by the Cloud
+// Functions, which bypass these rules. A browser may read what the screens show,
+// edit its own profile and, as a restaurant, its own menu -- the menu matters
+// because the server prices every order from it.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -11,65 +11,46 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // written by the Cloud Functions from Stripe's own events, never by a client
-    function paymentFields() {
-      return ['paymentStatus', 'amountCents', 'paymentIntentId', 'paidAt', 'currency'];
-    }
-
-    function changedKeys() {
-      return request.resource.data.diff(resource.data).affectedKeys();
-    }
-
-    // a status that means the restaurant has accepted the order and is working on it
-    function worksOnOrder() {
-      return request.resource.data.status in
-             ['PENDING', 'IN PROGRESS', 'READY FOR COLLECTION', 'COLLECTED'];
-    }
-
-    // an order nobody has paid for must not be presented to the restaurant as work.
-    // get() with a default, because an order written before Stripe has no such
-    // field and reading a missing key errors, which would deny the write.
-    function advancesUnpaidOrder() {
-      return worksOnOrder()
-             && resource.data.get('paymentStatus', '') in ['unpaid', 'failed'];
-    }
-
-    function orderWriteIsHonest() {
-      return signedIn()
-             && !changedKeys().hasAny(paymentFields())
-             && !advancesUnpaidOrder();
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
     }
 
     match /users/{uid} {
-      allow read, write: if true; // unchanged
+      // the landing page, the restaurant list and the reviewer lookups read these
+      allow read: if true;
+      // the password belongs to Firebase Auth and is never stored here; checked on
+      // what changed, so an older profile that still holds a copy stays editable
+      allow create: if isOwner(uid)
+                    && !request.resource.data.keys()
+                         .hasAny(['userPassword', 'totalRatingSummation', 'totalOrdersRated']);
+      // the rating counters are added to by the Cloud Functions, one per review
+      allow update: if isOwner(uid)
+                    && !request.resource.data.diff(resource.data).affectedKeys()
+                         .hasAny(['userPassword', 'totalRatingSummation', 'totalOrdersRated']);
+      allow delete: if false;
 
       match /menuItems/{itemId} {
-        allow read, write: if true; // unchanged
+        allow read: if true;
+        allow write: if isOwner(uid);
       }
 
       // the customer's copy of an order
       match /myOrder/{orderId} {
-        allow read: if true;
-        // orders from before Stripe carry no payment fields, so they still create
-        allow create: if signedIn()
-                      && !request.resource.data.keys().hasAny(paymentFields());
-        allow update: if orderWriteIsHonest();
-        allow delete: if signedIn() && resource.data.get('paymentStatus', '') != 'paid';
+        allow read: if isOwner(uid);
+        allow write: if false;
       }
 
-      // the restaurant's copy of the same order
+      // the restaurant's copy, public because a restaurant's reviews are read from it
       match /orderRequest/{orderId} {
         allow read: if true;
-        allow create: if signedIn()
-                      && !request.resource.data.keys().hasAny(paymentFields());
-        allow update: if orderWriteIsHonest();
-        allow delete: if signedIn() && resource.data.get('paymentStatus', '') != 'paid';
+        allow write: if false;
       }
     }
 
-    // archive of collected orders, and the counts the landing page reads
+    // collected orders, counted on the landing page
     match /orders/{ownerUid}/{document=**} {
-      allow read, write: if true; // unchanged
+      allow read: if true;
+      allow write: if false;
     }
   }
 }

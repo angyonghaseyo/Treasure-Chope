@@ -22,7 +22,8 @@
         ".git",
         "*.local",
         "test",
-        "integration"
+        "integration",
+        "scripts"
       ]
     }
   ],

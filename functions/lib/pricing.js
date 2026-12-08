@@ -2,13 +2,18 @@
 
 // stripe minimum for SGD is $0.50
 const MIN_AMOUNT_CENTS = 50;
-// sanity limit
-const MAX_ITEMS = 50;
+// well above any real basket; an order document holds a copy of every item and
+// Firestore caps a document at 1 MiB
+const MAX_ITEMS = 200;
 
-// "4.50" -> 450
+// "4.50" -> 450. A free item is allowed -- a restaurant may give something away --
+// but the basket as a whole must still reach Stripe's minimum.
 function priceToCents(price) {
+  if (price === "" || price === null || price === undefined) {
+    throw new Error(`Invalid item price: ${price}`);
+  }
   const dollars = Number(price);
-  if (!Number.isFinite(dollars) || dollars <= 0) {
+  if (!Number.isFinite(dollars) || dollars < 0) {
     throw new Error(`Invalid item price: ${price}`);
   }
   return Math.round(dollars * 100);
@@ -38,9 +43,25 @@ function buildOrderLines(itemIds, menuItemsById) {
   });
 
   if (totalCents < MIN_AMOUNT_CENTS) {
-    throw new Error("The minimum order is S$0.50.");
+    // a card payment cannot be smaller, so a basket of only free items is refused too
+    throw new Error("The minimum order is S$0.50, so free items need something else in the basket.");
   }
   return { items, totalCents };
+}
+
+// Stripe takes the amount in the currency's smallest unit. These have no minor
+// unit at all, so sending cents would charge 100 times the price.
+const ZERO_DECIMAL = [
+  "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga",
+  "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf",
+];
+
+function assertMinorUnits(currency) {
+  if (ZERO_DECIMAL.includes(String(currency).toLowerCase())) {
+    throw new Error(
+      `STRIPE_CURRENCY=${currency} has no minor unit; prices here are in cents and would be charged 100x.`
+    );
+  }
 }
 
 // only allow test keys
@@ -53,6 +74,8 @@ function assertTestKey(key) {
 }
 
 module.exports = {
+  ZERO_DECIMAL,
+  assertMinorUnits,
   MIN_AMOUNT_CENTS,
   MAX_ITEMS,
   priceToCents,

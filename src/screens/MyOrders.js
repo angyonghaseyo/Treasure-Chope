@@ -6,7 +6,10 @@ import { my_order } from "../store/action";
 import "bootstrap/dist/css/bootstrap.css";
 import "../App.css";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import firebase, { cancelOrder as cancelOrderOnServer } from "../config/firebase";
+import firebase, {
+  cancelOrder as cancelOrderOnServer,
+  submitReview,
+} from "../config/firebase";
 
 class MyOrders extends Component {
   constructor() {
@@ -111,62 +114,9 @@ class MyOrders extends Component {
       return;
     }
 
-    const updateData = { review: review, rating: parseInt(rating) };
-    const ordersDocUserRef = firebase
-      .firestore()
-      .collection("users")
-      .doc(order.customerId)
-      .collection("myOrder")
-      .doc(order.id);
-    const ordersDocRestaurantRef = firebase
-      .firestore()
-      .collection("users")
-      .doc(order.restaurantId)
-      .collection("orderRequest")
-      .doc(order.id);
-
-    Promise.all([
-      ordersDocUserRef.update(updateData),
-      ordersDocRestaurantRef.update(updateData),
-    ])
+    // the server writes the review on both copies and counts the rating in one go
+    submitReview(order.id, review, parseInt(rating))
       .then(() => {
-        const restaurantDocRef = firebase
-          .firestore()
-          .collection("users")
-          .doc(order.restaurantId);
-
-        firebase
-          .firestore()
-          .runTransaction((transaction) => {
-            return transaction.get(restaurantDocRef).then((doc) => {
-              if (!doc.exists) {
-                throw new Error("Document does not exist!");
-              }
-
-              // Get the current value of the required fields or initialize them if they don't exist
-              let totalRatingSummation = doc.data().totalRatingSummation || 0;
-              let totalOrdersRated = doc.data().totalOrdersRated || 0;
-
-              // Perform the increment
-              transaction.update(restaurantDocRef, {
-                totalRatingSummation:
-                  parseInt(totalRatingSummation) + parseInt(rating),
-                totalOrdersRated: totalOrdersRated + 1,
-              });
-            });
-          })
-          .then(() => {
-            console.log(
-              "successfully updated restaurant's totalOrderRated and totalRatingSummation "
-            );
-          })
-          .catch((error) => {
-            console.error("Transaction failed: ", error);
-            console.log(
-              "Failed to update estaurant's totalOrderRated and totalRatingSummation"
-            );
-          });
-
         alert("Review and rating submitted successfully!");
         this.setState((prevState) => ({
           existingReviews: { ...prevState.existingReviews, [order.id]: review },
@@ -178,7 +128,7 @@ class MyOrders extends Component {
       })
       .catch((error) => {
         console.error("Error submitting review and rating: ", error);
-        alert("Failed to submit review and rating.");
+        alert((error && error.message) || "Failed to submit review and rating.");
       });
   };
 
@@ -220,11 +170,15 @@ class MyOrders extends Component {
     }
   };
 
-  // the server cancels the payment first, so a paid order is never deleted here
+  // before the restaurant accepts, the hold on the card is released; nothing was charged
   cancelOrder = async (order) => {
     try {
       await cancelOrderOnServer(order.id);
-      alert("Order cancelled.");
+      alert(
+        order.paymentIntentId
+          ? "Order cancelled. The hold on your card has been released."
+          : "Order cancelled."
+      );
       this.props.my_order(); // refresh the list
     } catch (error) {
       console.error("Error cancelling the order:", error);
@@ -234,12 +188,11 @@ class MyOrders extends Component {
 
   _renderPaymentStatus(order) {
     const labels = {
-      paid: "Paid",
       unpaid: "Awaiting payment",
       failed: "Payment failed",
-      refund_pending: "Refund on its way",
+      authorized: "Card held",
+      paid: "Paid",
       refunded: "Refunded",
-      refund_failed: "Refund did not go through",
     };
     const label = labels[order.paymentStatus];
     if (!label) return null;
@@ -259,13 +212,10 @@ class MyOrders extends Component {
     return myOrder
       ? myOrder
           .filter((order) =>
-            // waiting to be paid, so it can be cancelled; and cancelled while a
-            // refund is still owed, so the customer can see it and ask again
+            // an order waiting to be paid is active too, or it could not be cancelled
             ["AWAITING PAYMENT", "PENDING", "IN PROGRESS", "READY FOR COLLECTION"].includes(
               order.status
-            ) ||
-            (order.status === "CANCELLED" &&
-              ["refund_pending", "refund_failed"].includes(order.paymentStatus))
+            )
           )
           .map((order) => (
             <div className="order-card" key={order.id}>
@@ -302,12 +252,10 @@ class MyOrders extends Component {
                         {item.itemTitle} ${item.itemPrice} Surprise Box
                       </h5>
                       <div className="order-status" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
-  <span className={`status-indicator ${order.status.toLowerCase().replace(/ /g, "-")}`} ></span>
+  <span className={`status-indicator ${order.status.toLowerCase()}`} ></span>
   <span style={{ marginRight: '10px' }}>{order.status}</span>
   {this._renderPaymentStatus(order)}
-  {(order.status === "PENDING" ||
-    order.status === "AWAITING PAYMENT" ||
-    ["refund_pending", "refund_failed"].includes(order.paymentStatus)) && (
+  {(order.status === "PENDING" || order.status === "AWAITING PAYMENT") && (
     <button
     onClick={() => {
       if (window.confirm('Do you want to confirm cancel order?')) {
