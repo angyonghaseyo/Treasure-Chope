@@ -1,6 +1,7 @@
 "use strict";
 
-// Firestore rules tests. Run with: npm run test:rules (needs Java 21 for the emulator)
+// Firestore rules tests. Run from the repo root with: npm --prefix functions run test:rules
+// (needs Java 21 for the emulator). Kept out of test/ so plain `npm test` stays offline.
 const { test, before, after, beforeEach, describe } = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
