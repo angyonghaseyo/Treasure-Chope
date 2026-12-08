@@ -64,6 +64,11 @@ function orderRefs(customerId, restaurantId, orderId) {
 }
 
 // orders are stored twice (customer + restaurant), keep both in sync
+function refundPaymentStatus(refund) {
+  if (refund.status === "failed" || refund.status === "canceled") return "refund_failed";
+  return refund.status === "succeeded" ? "refunded" : "refund_pending"; // pending refunds are not money back yet
+}
+
 function updateBoth(batchOrTx, refs, fields) {
   batchOrTx.set(refs.myOrder, fields, { merge: true }); // merge so a missing copy cannot fail the whole webhook
   batchOrTx.set(refs.orderRequest, fields, { merge: true });
@@ -208,6 +213,15 @@ exports.stripeWebhook = onRequest(
           }
           break;
         }
+        case "refund.updated":
+        case "charge.refund.updated": {
+          const refund = event.data.object;
+          if (refund.payment_intent) {
+            const pi = await stripe().paymentIntents.retrieve(refund.payment_intent);
+            await setPaymentStatus(pi, refundPaymentStatus(refund)); // a pending refund can still fail later
+          }
+          break;
+        }
         default:
           break;
       }
@@ -311,13 +325,14 @@ exports.cancelOrder = onCall({ secrets: [STRIPE_SECRET_KEY] }, async (request) =
         { payment_intent: order.paymentIntentId },
         { idempotencyKey: `refund-${orderId}` }
       );
+      const paymentStatus = refundPaymentStatus(refund);
       const batch = db.batch();
       updateBoth(batch, order.refs, {
-        paymentStatus: refund.status === "failed" ? "refund_failed" : "refunded",
+        paymentStatus,
         refundId: refund.id,
       });
       await batch.commit();
-      return { status: STATUS.CANCELLED, refunded: refund.status !== "failed" };
+      return { status: STATUS.CANCELLED, refunded: paymentStatus === "refunded" };
     } catch (err) {
       logger.error(`Refund failed for order ${orderId}`, err);
       const batch = db.batch();

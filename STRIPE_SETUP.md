@@ -86,7 +86,8 @@ The deploy prints the URL of `stripeWebhook`, something like
 
 1. Open <https://dashboard.stripe.com/test/webhooks> and click **Add endpoint**.
 2. URL: the `stripeWebhook` URL from the deploy.
-3. Events: `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`.
+3. Events: `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`,
+   `refund.updated` (the last one finalises refunds that start out `pending`, e.g. PayNow).
 4. After saving, reveal the **Signing secret** (`whsec_...`) and store it:
 
 ```bash
@@ -116,8 +117,12 @@ Forward Stripe webhooks to the emulator with the Stripe CLI
 
 ```bash
 stripe login
-stripe listen --forward-to http://localhost:5001/<project-id>/asia-southeast1/stripeWebhook
+stripe listen \
+  --events payment_intent.succeeded,payment_intent.payment_failed,charge.refunded,refund.updated \
+  --forward-to http://localhost:5001/<project-id>/asia-southeast1/stripeWebhook
 ```
+
+Recent Stripe CLI versions refuse to start without `--events`.
 
 `stripe listen` prints a `whsec_...` secret. Put it in `functions/.secret.local` as
 `STRIPE_WEBHOOK_SECRET` and restart the emulator. Then run `npm start`.
