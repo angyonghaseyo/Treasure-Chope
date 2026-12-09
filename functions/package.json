@@ -22,5 +22,10 @@
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",
     "firebase": "^13.4.0"
+  },
+  "overrides": {
+    "@firebase/rules-unit-testing": {
+      "firebase": "$firebase"
+    }
   }
 }

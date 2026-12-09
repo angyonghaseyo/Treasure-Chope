@@ -24,6 +24,7 @@ if (!process.env.FIRESTORE_EMULATOR_HOST) {
 const stripeState = {
   intents: new Map(),
   charges: new Map(),
+  disputes: new Map(),
   calls: { create: [], cancel: [], capture: [] },
   // method -> { before: message } fails the call without effect;
   // method -> { after: message } applies it at Stripe, then loses the reply
@@ -144,6 +145,13 @@ class FakeStripe {
         }
         maybeFail("capture", "after");
         return clone(pi);
+      },
+    };
+    this.disputes = {
+      retrieve: async (id) => {
+        const dispute = stripeState.disputes.get(id);
+        if (!dispute) throw stripeError(`No such dispute: '${id}'`);
+        return clone(dispute);
       },
     };
     // a real HMAC over the real bytes, the way Stripe verifies, so a wrong secret,
@@ -974,27 +982,18 @@ test("a released hold is not recorded as a refund", async () => {
 
 test("a dispute is recorded without touching the order or its payment", async () => {
   const order = await collectedOrder();
-  const now = Math.floor(Date.now() / 1000);
-  await deliver(
-    "charge.dispute.created",
-    { id: "dp_1", status: "needs_response", payment_intent: order.piId },
-    { created: now }
-  );
-  await deliver(
-    "charge.dispute.closed",
-    { id: "dp_1", status: "won", payment_intent: order.piId },
-    { created: now + 10 }
-  );
-  // an older delivery arriving last must not win
-  await deliver(
-    "charge.dispute.updated",
-    { id: "dp_1", status: "under_review", payment_intent: order.piId },
-    { created: now + 5 }
-  );
+  const setDispute = (status) =>
+    stripeState.disputes.set("dp_1", { id: "dp_1", status, payment_intent: order.piId });
+  setDispute("needs_response");
+  await deliver("charge.dispute.created", { id: "dp_1", status: "needs_response", payment_intent: order.piId });
+  setDispute("won");
+  await deliver("charge.dispute.closed", { id: "dp_1", status: "won", payment_intent: order.piId });
+  // an older delivery arriving last, even in the same second, must not win
+  await deliver("charge.dispute.created", { id: "dp_1", status: "needs_response", payment_intent: order.piId });
   const [mine, theirs] = await copies(order.orderId);
   for (const copy of [mine, theirs]) {
     assert.strictEqual(copy.disputeId, "dp_1");
-    assert.strictEqual(copy.disputeStatus, "won");
+    assert.strictEqual(copy.disputeStatus, "won", "Stripe's current status, not the event's copy");
     assert.strictEqual(copy.status, "COLLECTED");
     assert.strictEqual(copy.paymentStatus, "paid");
   }

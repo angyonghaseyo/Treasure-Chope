@@ -191,9 +191,10 @@ async function applyPayment(pi) {
 }
 
 // A bank pulling a payment back. It is not something this app decides, so it is
-// recorded on the order and answered in the Stripe dashboard. The event time keeps
-// an older delivery from overwriting a newer one.
-async function recordDispute(dispute, eventCreated) {
+// recorded on the order and answered in the Stripe dashboard. The dispute is read
+// fresh from Stripe, like payments are, so the order events arrive in does not matter.
+async function recordDispute(event) {
+  const dispute = await stripe().disputes.retrieve(event.id);
   const pi = await retrievePayment(dispute.payment_intent);
   const refs = refsFromPayment(pi);
   if (!refs) return;
@@ -201,8 +202,9 @@ async function recordDispute(dispute, eventCreated) {
     `Order ${refs.orderId} has a dispute (${dispute.status}); respond in the Stripe dashboard`
   );
   await changeOrder([refs.mine, refs.theirs], (order) =>
-    order.paymentIntentId === pi.id && (order.disputeEventAt || 0) <= eventCreated
-      ? { disputeId: dispute.id, disputeStatus: dispute.status || "unknown", disputeEventAt: eventCreated }
+    order.paymentIntentId === pi.id &&
+    (order.disputeId !== dispute.id || order.disputeStatus !== dispute.status)
+      ? { disputeId: dispute.id, disputeStatus: dispute.status || "unknown" }
       : null
   );
 }
@@ -587,7 +589,7 @@ exports.stripeWebhook = onRequest(
       } else if (REFUND_EVENTS.includes(event.type) && object.payment_intent) {
         await applyPayment(await retrievePayment(object.payment_intent));
       } else if (event.type.startsWith("charge.dispute.") && object.payment_intent) {
-        await recordDispute(object, event.created);
+        await recordDispute(object);
       }
       // answered only after the write: responding ends the invocation
       res.status(200).json({ received: true });

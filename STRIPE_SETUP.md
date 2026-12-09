@@ -55,6 +55,10 @@ npm install                 # use npm; yarn.lock is not kept up to date
 cd functions && npm install && cd ..
 ```
 
+`src/config/firebaseConfig.js` is git-ignored, so a fresh clone needs it: copy
+the web app config from Firebase console → Project settings → Your apps, in the
+shape `export default { apiKey: ..., projectId: ..., ... }`.
+
 Create `functions/.secret.local` (git-ignored, never commit it):
 
 ```
@@ -147,22 +151,20 @@ new site is live.
 1. **Read the rules that are live now** (Firebase console → Firestore → Rules)
    and keep a copy. This repo never had a rules file, so nobody here knows what
    is deployed; you want to be able to put it back.
-2. Set the secrets and deploy the functions:
-
-   ```bash
-   firebase functions:secrets:set STRIPE_SECRET_KEY
-   firebase functions:secrets:set STRIPE_WEBHOOK_SECRET   # from the real endpoint, step 3
-   firebase deploy --only functions
-   ```
-
-3. In the Stripe dashboard, add a webhook endpoint at the deployed
-   `stripeWebhook` URL subscribed to `payment_intent.amount_capturable_updated`,
-   `payment_intent.succeeded`, `payment_intent.payment_failed`,
-   `payment_intent.canceled`, `charge.refunded`, `refund.created`,
-   `refund.updated`, `refund.failed`, `charge.dispute.created`,
-   `charge.dispute.updated` and `charge.dispute.closed`. Its signing secret is
-   `STRIPE_WEBHOOK_SECRET`.
-4. Deploy the site and the rules together, in one command:
+2. Set the Stripe secret key: `firebase functions:secrets:set STRIPE_SECRET_KEY`.
+3. In the Stripe dashboard, add a webhook endpoint at
+   `https://asia-southeast1-<project>.cloudfunctions.net/stripeWebhook` (the URL
+   is fixed, so it can be added before the function exists), subscribed to
+   `payment_intent.amount_capturable_updated`, `payment_intent.succeeded`,
+   `payment_intent.payment_failed`, `payment_intent.canceled`, `charge.refunded`,
+   `charge.refund.updated`, `refund.created`, `refund.updated`, `refund.failed`,
+   `charge.dispute.created`, `charge.dispute.updated` and
+   `charge.dispute.closed`. Store its signing secret:
+   `firebase functions:secrets:set STRIPE_WEBHOOK_SECRET`.
+4. Deploy the functions: `firebase deploy --only functions`. A function reads
+   its secrets when it is deployed, so after rotating either secret, deploy the
+   functions again.
+5. Deploy the site and the rules together, in one command:
 
    ```bash
    npm run build && firebase deploy --only hosting,firestore:rules
@@ -172,22 +174,27 @@ new site is live.
    the rules land, a restaurant tab still running the old site could mark a held
    order collected without it ever being charged; after they land, the old site's
    writes are refused. One command keeps the time between the two to seconds.
-5. Ask restaurants to reload the page. A tab still running the old site can no
+6. Ask restaurants to reload the page. A tab still running the old site can no
    longer change orders, and it does not say so.
 
 The new functions work under whatever rules are live, because every write they
-make goes through the server, so step 2 cannot break anything that works today.
+make goes through the server, so step 4 cannot break anything that works today.
 
 ### Passwords already stored
 
-Profiles created before this change hold a plaintext copy of the password, which
-is publicly readable. New profiles no longer store one. To clear the old copies,
-with an admin key for the project:
+Profiles created before this change, and the order copies and archived orders
+made from them, hold a plaintext copy of the password, which is publicly
+readable. New profiles and orders no longer do. To clear the old copies, sign in
+once with `gcloud auth application-default login` (no key file to leak), then:
 
 ```bash
 cd functions
-GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json node scripts/strip-stored-passwords.js --project <id>
+node scripts/strip-stored-passwords.js --project <id>
 ```
+
+If you use a downloaded service-account key instead, keep it outside the repo,
+pass it with `GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json`, and delete the
+key in Google Cloud afterwards.
 
 That only reports what it would change; add `--apply` to clear them. Signing in
 is unaffected: Firebase Auth holds the real credential.
