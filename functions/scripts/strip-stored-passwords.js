@@ -1,6 +1,7 @@
 "use strict";
 
-// Removes the leftover userPassword field from every user profile. Firebase Auth
+// Removes the leftover userPassword field from every user profile and every
+// order copy it was spread into. Firebase Auth
 // owns the real credential and nothing reads this copy, but profiles are publicly
 // readable, so the copy is readable by anyone who looks.
 //
@@ -26,14 +27,35 @@ if (!projectId || projectId.startsWith("--")) {
 initializeApp({ projectId });
 const db = getFirestore();
 
-async function main() {
+// Every place a password was copied: profiles, and the order copies and archived
+// orders, which the old client filled by spreading a whole profile into them.
+async function documentsHoldingAPassword() {
+  const found = [];
+  const keep = (snap) => snap.docs.forEach((doc) => doc.get("userPassword") !== undefined && found.push(doc));
   const users = await db.collection("users").get();
-  const affected = users.docs.filter((doc) => doc.get("userPassword") !== undefined);
-  console.log(`${users.size} profiles, ${affected.length} still holding a password.`);
+  keep(users);
+  for (const user of users.docs) {
+    keep(await user.ref.collection("myOrder").get());
+    keep(await user.ref.collection("orderRequest").get());
+  }
+  for (const owner of (await db.collection("orders").get()).docs) {
+    keep(await owner.ref.collection("completedOrdersForOneRestaurant").get());
+    keep(await owner.ref.collection("completedOrdersForOneUser").get());
+  }
+  return found;
+}
+
+async function main() {
+  const affected = await documentsHoldingAPassword();
+  const byKind = {};
+  affected.forEach((doc) => {
+    const kind = doc.ref.parent.id;
+    byKind[kind] = (byKind[kind] || 0) + 1;
+  });
+  console.log(`${affected.length} documents still hold a password:`, byKind);
   if (!affected.length) return;
 
   if (!apply) {
-    affected.forEach((doc) => console.log(`  would clear ${doc.id}`));
     console.log("\nNothing changed. Run again with --apply to clear them.");
     return;
   }

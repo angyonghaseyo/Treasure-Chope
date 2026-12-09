@@ -28,3 +28,6 @@ yarn-error.log*
 firestore-debug.log
 firebase-debug.log
 ui-debug.log
+
+# Firebase deploy cache, rewritten on every deploy
+.firebase/
