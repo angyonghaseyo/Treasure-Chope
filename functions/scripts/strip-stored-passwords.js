@@ -29,18 +29,14 @@ const db = getFirestore();
 
 // Every place a password was copied: profiles, and the order copies and archived
 // orders, which the old client filled by spreading a whole profile into them.
+// Collection-group queries, because listing parents misses a subcollection whose
+// parent document was never written.
 async function documentsHoldingAPassword() {
   const found = [];
   const keep = (snap) => snap.docs.forEach((doc) => doc.get("userPassword") !== undefined && found.push(doc));
-  const users = await db.collection("users").get();
-  keep(users);
-  for (const user of users.docs) {
-    keep(await user.ref.collection("myOrder").get());
-    keep(await user.ref.collection("orderRequest").get());
-  }
-  for (const owner of (await db.collection("orders").get()).docs) {
-    keep(await owner.ref.collection("completedOrdersForOneRestaurant").get());
-    keep(await owner.ref.collection("completedOrdersForOneUser").get());
+  keep(await db.collection("users").get());
+  for (const group of ["myOrder", "orderRequest", "completedOrdersForOneRestaurant", "completedOrdersForOneUser"]) {
+    keep(await db.collectionGroup(group).get());
   }
   return found;
 }
