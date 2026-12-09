@@ -39,7 +39,7 @@ const STRIPE_WEBHOOK_SECRET = defineSecret("STRIPE_WEBHOOK_SECRET");
 const CURRENCY = defineString("STRIPE_CURRENCY", { default: "sgd" });
 
 // Singapore. If you change this, change REACT_APP_FIREBASE_FUNCTIONS_REGION too.
-setGlobalOptions({ region: "asia-southeast1", maxInstances: 10 });
+setGlobalOptions({ region: "asia-southeast1", maxInstances: 3 }); // caps the bill if someone floods the endpoints
 
 // events whose object carries a payment_intent and may have refunded part of it
 const REFUND_EVENTS = [
