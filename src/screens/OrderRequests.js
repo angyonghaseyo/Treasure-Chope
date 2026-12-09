@@ -217,6 +217,9 @@ class OrderRequests extends Component {
                 <div className="col-12">
                   <h5>{order.userName}</h5>
                   <span className="order-status">{order.status}</span>
+                  {order.paymentStatus === "refunded" && (
+                    <span className="badge badge-secondary" style={{ marginLeft: "10px" }}>Refunded</span>
+                  )}
                   {Object.keys(order.itemsList).map((itemKey) => {
                     const item = order.itemsList[itemKey];
                     return (

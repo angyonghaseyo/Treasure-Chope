@@ -363,6 +363,9 @@ class MyOrders extends Component {
                     </div>
                   );
                 })}
+                {order.paymentStatus === "refunded" && (
+                  <span className="badge badge-secondary" style={{ marginBottom: "10px" }}>Refunded</span>
+                )}
                 <div className="review-section">
                   Review :
                   <input
