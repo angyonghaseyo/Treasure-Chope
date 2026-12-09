@@ -43,7 +43,8 @@
         "*.local",
         "test",
         "integration",
-        "scripts"
+        "scripts",
+        "*.log"
       ]
     }
   ],
