@@ -4,14 +4,14 @@ import Navbar2 from "../components/Navbar2";
 import Footer from "../components/Footer";
 import firebase from "../config/firebase";
 import { connect } from "react-redux";
-import { orderNow } from "../config/firebase";
+import { createPaymentIntent, checkPayment, cancelOrder } from "../config/firebase";
+import StripeCheckout from "../components/StripeCheckout";
 import Swal from "sweetalert2";
 
 import "bootstrap/dist/css/bootstrap.css";
 import "../App.css";
 
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import qrCodeImage from "../assets/images/qrCodeImage.png";
 
 class RestaurantDetails extends Component {
   constructor() {
@@ -24,6 +24,8 @@ class RestaurantDetails extends Component {
       tab2Content: false,
       tab3Content: false,
       cartItemsList: [],
+      checkout: null,
+      startingPayment: false,
       totalPrice: 0,
       showCartList: false,
       reviews: [],
@@ -206,7 +208,7 @@ class RestaurantDetails extends Component {
     query.onSnapshot((snapshot) => {
       const menuItemsList = [];
       snapshot.forEach((doc) => {
-        const obj = { id: doc.id, ...doc.data() };
+        const obj = { ...doc.data(), id: doc.id }; // the document's own id wins over any stored id field
         menuItemsList.push(obj);
       });
       this.setState({
@@ -297,79 +299,66 @@ class RestaurantDetails extends Component {
   //   }
   // }
 
+  // The card is held, not charged: the restaurant accepting the order charges it.
+  // The server is asked to bring the order up to date now rather than waiting on
+  // Stripe's webhook, which still arrives and makes the same change.
+  handlePaid = async (paymentIntentStatus) => {
+    const { checkout } = this.state;
+    // stays blocked until the page moves on, so the same basket cannot be ordered twice
+    this.setState({ checkout: null, startingPayment: true });
+    const held = paymentIntentStatus === "requires_capture" || paymentIntentStatus === "succeeded";
+    if (checkout) {
+      await checkPayment(checkout.orderId).catch((error) =>
+        console.log("Could not check the payment; the webhook will => ", error)
+      );
+    }
+    Swal.fire({
+      title: held ? "Order placed" : "Payment started",
+      text: held
+        ? "Your card is held and will be charged when the restaurant accepts your order. You can cancel from My Orders until then."
+        : "Your payment is still going through. The order appears once it clears.",
+      type: held ? "success" : "info",
+    }).then(() => this.props.history.push("/my-orders"));
+  };
+
+  // closed without paying, so take the unpaid order back out
+  handleCheckoutClosed = () => {
+    const { checkout } = this.state;
+    this.setState({ checkout: null });
+    if (checkout) {
+      cancelOrder(checkout.orderId).catch((error) => {
+        console.log("Could not cancel the unpaid order => ", error);
+        Swal.fire({
+          title: "Order not cancelled",
+          text:
+            (error && error.message) ||
+            "We could not cancel that order. You can cancel it from My Orders.",
+          type: "warning",
+        });
+      });
+    }
+  };
+
   async handleConfirmOrderBtn() {
-    const { cartItemsList, totalPrice, resDetails, userDetails } = this.state;
-    console.log(cartItemsList.length);
+    const { cartItemsList, resDetails, userDetails } = this.state;
     if (userDetails) {
       if (!userDetails.isRestaurant) {
         if (cartItemsList.length > 0) {
+          if (this.state.startingPayment || this.state.checkout) return; // no double orders
+          this.setState({ startingPayment: true });
           try {
-            const history = this.props.history;
-            const orderNowReturn = await orderNow(
-              cartItemsList,
-              totalPrice,
-              resDetails,
-              userDetails,
-              history
-            );
-            console.log(orderNowReturn);
-
-            // Swal.fire({
-            //   title:
-            //     '<span style="color: #1d0a15; font-size: 18px;">Scan QR Code to Pay</span>',
-            //   html:
-            //     '<img src="' +
-            //     qrCodeImage +
-            //     '" alt="QR Code" style="width: 150px; height: auto;">' +
-            //     '<p style="color: #1d0a15; font-size: 16px;">Please scan the QR code to proceed with your payment.</p>',
-            //   confirmButtonText: '<span style="color: white;">Proceed</span>',
-            //   confirmButtonColor: "#1d0a15", // Button background color
-            //   focusConfirm: false,
-            //   preConfirm: () => {
-            //     return new Promise((resolve) => {
-            //       Swal.fire({
-            //         title:
-            //           '<span style="color: #1d0a15; font-size: 18px;">Success</span>',
-            //         text: "Successfully Ordered",
-            //         icon: "success",
-            //       }).then(() => {
-            //         history.push("/my-orders");
-            //         resolve();
-            //       });
-            //     });
-            //   },
-            // });
-            Swal.fire({
-              title:
-                '<span style="color: #1d0a15; font-size: 18px;">Scan QR Code to Pay</span>',
-              html:
-                '<img src="' +
-                qrCodeImage +
-                '" alt="QR Code" style="width: 150px; height: auto;">' +
-                '<p style="color: #1d0a15; font-size: 16px;">Please scan the QR code to proceed with your payment.</p>',
-              confirmButtonText: '<span style="color: white;">Proceed</span>',
-              confirmButtonColor: "#1d0a15",
-              focusConfirm: false,
-              preConfirm: () => {
-                return new Promise((resolve) => {
-                  Swal.fire({
-                    title: "Success",
-                    text: "Successfully Ordered",
-                    type: "success",
-                  }).then(() => {
-                    history.push("/my-orders");
-                    resolve();
-                  });
-                });
-              },
-            });
+            // the server prices the basket and opens the payment
+            const checkout = await createPaymentIntent(resDetails.id, cartItemsList);
+            this.setState({ checkout });
           } catch (error) {
             console.log("Error in confirm order => ", error);
             Swal.fire({
               title: "Error",
-              text: error,
+              text: error.message || String(error),
               type: "error",
             });
+          } finally {
+            this.setState({ startingPayment: false });
           }
         } else {
           console.log("You have to select at least one item");
@@ -755,9 +744,10 @@ class RestaurantDetails extends Component {
                         <button
                           onClick={() => this.handleConfirmOrderBtn()}
                           type="button"
+                          disabled={this.state.startingPayment}
                           className="btn btn-warning btn-sm btn-block text-uppercase mr-2 mr-1 px-3"
                         >
-                          <b>Confirm Order</b>
+                          <b>{this.state.startingPayment ? "Starting..." : "Confirm Order"}</b>
                         </button>
                       </div>
                     </div>
@@ -768,6 +758,11 @@ class RestaurantDetails extends Component {
           </div>
         </div>
         <Footer />
+        <StripeCheckout
+          checkout={this.state.checkout}
+          onPaid={this.handlePaid}
+          onClose={this.handleCheckoutClosed}
+        />
       </div>
     );
   }

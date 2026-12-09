@@ -1,0 +1,56 @@
+rules_version = '2';
+
+// Orders, the archive and the rating counters are written only by the Cloud
+// Functions, which bypass these rules. A browser may read what the screens show,
+// edit its own profile and, as a restaurant, its own menu -- the menu matters
+// because the server prices every order from it.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    match /users/{uid} {
+      // the landing page, the restaurant list and the reviewer lookups read these
+      allow read: if true;
+      // the password belongs to Firebase Auth and is never stored here; checked on
+      // what changed, so an older profile that still holds a copy stays editable
+      allow create: if isOwner(uid)
+                    && !request.resource.data.keys()
+                         .hasAny(['userPassword', 'totalRatingSummation', 'totalOrdersRated']);
+      // the rating counters are added to by the Cloud Functions, one per review
+      allow update: if isOwner(uid)
+                    && !request.resource.data.diff(resource.data).affectedKeys()
+                         .hasAny(['userPassword', 'totalRatingSummation', 'totalOrdersRated']);
+      allow delete: if false;
+
+      match /menuItems/{itemId} {
+        allow read: if true;
+        allow write: if isOwner(uid);
+      }
+
+      // the customer's copy of an order
+      match /myOrder/{orderId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      // the restaurant's copy, public because a restaurant's reviews are read from it
+      match /orderRequest/{orderId} {
+        allow read: if true;
+        allow write: if false;
+      }
+    }
+
+    // collected orders, counted on the landing page
+    match /orders/{ownerUid}/{document=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+  }
+}

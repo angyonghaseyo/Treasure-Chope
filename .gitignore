@@ -23,3 +23,11 @@
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# firebase emulator artefacts
+firestore-debug.log
+firebase-debug.log
+ui-debug.log
+
+# Firebase deploy cache, rewritten on every deploy
+.firebase/

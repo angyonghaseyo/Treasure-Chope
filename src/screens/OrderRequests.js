@@ -1,7 +1,7 @@
 import React, { Component } from "react";
 import Navbar2 from "../components/Navbar2";
 import Footer from "../components/Footer";
-import firebase from "../config/firebase";
+import { advanceOrder } from "../config/firebase";
 import { connect } from "react-redux";
 import { order_request } from "../store/action";
 import "bootstrap/dist/css/bootstrap.css";
@@ -47,95 +47,23 @@ class OrderRequests extends Component {
     this.setState({ activeSubTab: tabName });
   };
 
+  // The server moves both copies of the order together, and accepting it is what
+  // charges the customer's card. Collected orders are archived by the server too.
   handleUpdateOrderStatus = (userUid, orderId, newStatus) => {
-    const { userDetails } = this.state;
-    const restaurantUid = userDetails.userUid;
-    // Step 1: Update the status in orderRequest and myOrder collections
-
-    firebase
-      .firestore()
-      .collection("users")
-      .doc(restaurantUid)
-      .collection("orderRequest")
-      .doc(orderId)
-      .update({
-        status: newStatus,
-      })
+    advanceOrder(orderId, newStatus)
       .then(() => {
-        firebase
-          .firestore()
-          .collection("users")
-          .doc(userUid)
-          .collection("myOrder")
-          .doc(orderId)
-          .update({
-            status: newStatus,
-          })
-          .then(() => {
-            // After successfully updating the order status, switch to the relevant tab
-            if (newStatus === "IN PROGRESS") {
-              this.setState({ activeSubTab: "preparing" });
-            } else if (newStatus === "READY FOR COLLECTION") {
-              this.setState({ activeSubTab: "readyForCollection" });
-            } else if (newStatus === "COLLECTED") {
-              // Reference to the orders document with the restaurant's ID
-              const ordersDocRestRef = firebase
-                .firestore()
-                .collection("orders")
-                .doc(restaurantUid);
-
-              // Reference to the orders document with the user's ID
-              const ordersDocUserRef = firebase
-                .firestore()
-                .collection("orders")
-                .doc(userUid);
-
-              // Check if the orders document already exists - storing restrauant's all completed orders
-              ordersDocRestRef.get().then((docSnapshot) => {
-                if (!docSnapshot.exists) {
-                  // Create the document with the restaurantUid as the document ID
-                  ordersDocRestRef.set({
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    // Any other initial data can be added here
-                  });
-                }
-              });
-              // Check if the orders document already exists - storing user's all completed orders
-              ordersDocUserRef.get().then((docSnapshot) => {
-                if (!docSnapshot.exists) {
-                  // Create the document with the restaurantUid as the document ID
-                  ordersDocUserRef.set({
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    // Any other initial data can be added here
-                  });
-                }
-              });
-
-              // Retrieve the completed order data
-              firebase
-                .firestore()
-                .collection("users")
-                .doc(restaurantUid)
-                .collection("orderRequest")
-                .doc(orderId)
-                .get()
-                .then((completedOrderSnapshot) => {
-                  const completedOrderData = completedOrderSnapshot.data();
-                  // Add the completed order to the 'completedOrdersForOneRestaurant' subcollection
-                  ordersDocRestRef
-                    .collection("completedOrdersForOneRestaurant")
-                    .doc(orderId)
-                    .set(completedOrderData);
-
-                  ordersDocUserRef
-                    .collection("completedOrdersForOneUser")
-                    .doc(orderId)
-                    .set(completedOrderData);
-                });
-              // Update the UI state to show 'pastOrders'
-              this.setState({ mainTab: "pastOrders" });
-            }
-          });
+        // After successfully updating the order status, switch to the relevant tab
+        if (newStatus === "IN PROGRESS") {
+          this.setState({ activeSubTab: "preparing" });
+        } else if (newStatus === "READY FOR COLLECTION") {
+          this.setState({ activeSubTab: "readyForCollection" });
+        } else if (newStatus === "COLLECTED") {
+          this.setState({ mainTab: "pastOrders" });
+        }
+      })
+      .catch((error) => {
+        console.error("Could not update the order:", error);
+        alert((error && error.message) || "Could not update the order. Please try again.");
       });
   };
 
@@ -289,6 +217,9 @@ class OrderRequests extends Component {
                 <div className="col-12">
                   <h5>{order.userName}</h5>
                   <span className="order-status">{order.status}</span>
+                  {order.paymentStatus === "refunded" && (
+                    <span className="badge badge-secondary" style={{ marginLeft: "10px" }}>Refunded</span>
+                  )}
                   {Object.keys(order.itemsList).map((itemKey) => {
                     const item = order.itemsList[itemKey];
                     return (
